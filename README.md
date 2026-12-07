@@ -17,7 +17,17 @@
 
 方法1：下载并复制`custom_components/haier`文件夹到HomeAssistant根目录下的`custom_components`文件夹即可完成安装
 
-方法2：已经安装了HACS，可以点击按钮快速安装 [![通过HACS添加集成](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=banto6&repository=haier&category=integration)
+方法2：已经安装了HACS，可以点击按钮快速安装 [![通过HACS添加集成](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=alex689&repository=haier&category=integration)
+
+### 统帅三筒洗衣机 XQGL125-MBLDE697WU1
+
+升级并重启 Home Assistant 后，在「设置 → 设备与服务 → Haier」中打开三筒洗衣机。识别成功时只显示一台整机，各筒的实体名称带有「下筒」「小筒 1」或「小筒 2」前缀。设备页显示各筒上报的程序、状态、阶段、剩余时间和可用设置。云端分开上报小时和分钟时，设备页会额外显示一项以分钟为单位的「剩余时间」，原来的两项可在诊断中查看。
+
+升级沿用三筒原有的实体 ID 和配置筛选。原先以某个小筒的设备 ID 为目标的设备自动化需要重新选择设备。设备或实体筛选还能逐筒配置。
+
+「小筒 1」「小筒 2」对应云端的 `_1`、`_2`，可在现场确认左右位置。自动归组需要识别到主机和两个小筒。若有多台同批型号且云端没有返回明确的所属关系，各设备会继续分别显示。各筒可显示和控制的项目取决于海尔云端提供的数字模型。
+
+用 HACS 安装 fork 时，添加自定义仓库 `https://github.com/alex689/haier`，类别选择「集成」，下载 `master` 分支后重启。如果已通过 HACS 管理同域名的上游集成，可改用 fork 作为安装来源，保留已有的 Haier 配置条目。也可以按上文手动覆盖 `custom_components/haier` 文件夹。
 
 ## 配置
 
@@ -31,7 +41,7 @@
 
 通过 `haier.send_raw_command` 可向指定海尔设备发送原始控制指令。
 
-- `device_id`：海尔侧的原始设备ID，可在对应设备信息的“序列号”中查看，填写时需保留大小写。
+- `device_id`：海尔侧的原始设备ID，可在对应设备信息的“序列号”中查看，填写时需保留大小写。三筒机的序列号对应主机。给小筒发指令时，可在集成调试日志中按云端型号后缀 `_1`、`_2` 查找各自的 `deviceId`。
 - `attrs`： 原始控制指令
 
 以支持以下属性的热水器为例，将目标温度设为 42℃：
