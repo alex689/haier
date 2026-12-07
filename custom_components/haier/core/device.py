@@ -2,7 +2,11 @@ import json
 import logging
 from typing import List
 
+from homeassistant.helpers.entity import DeviceInfo, EntityCategory
+
+from ..const import DOMAIN
 from .attribute import HaierAttribute, V1SpecAttributeParser
+from .washer import WASHER_ATTRIBUTE_NAMES, remaining_time_attribute
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -15,6 +19,8 @@ class HaierDevice:
         self._client = client
         self._raw_data = raw
         self._attributes = []
+        self._washer: HaierDevice | None = None
+        self._drum_name: str | None = None
 
     @property
     def id(self):
@@ -38,11 +44,54 @@ class HaierDevice:
 
     @property
     def wifi_type(self):
-        return self._raw_data['wifiType']
+        return self._raw_data.get('wifiType')
+
+    @property
+    def sub_device_ids(self) -> set[str]:
+        child_ids = self._raw_data.get('subDeviceIds')
+        if isinstance(child_ids, list):
+            return {device_id.lower() for device_id in child_ids if isinstance(device_id, str) and device_id}
+        return set()
 
     @property
     def attributes(self) -> List[HaierAttribute]:
         return self._attributes
+
+    @property
+    def registry_device(self) -> 'HaierDevice':
+        return self._washer or self
+
+    @property
+    def filter_name(self) -> str:
+        if self._drum_name:
+            return f'{self.registry_device.name} · {self._drum_name}'
+        return self.name
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        device = self.registry_device
+        return DeviceInfo(
+            identifiers={(DOMAIN, device.id.lower())},
+            name=device.name,
+            manufacturer='Leader 统帅' if self._drum_name else '海尔',
+            model=device.product_name,
+            serial_number=device.id,
+        )
+
+    def entity_name(self, attribute: HaierAttribute) -> str:
+        if self._drum_name:
+            label = WASHER_ATTRIBUTE_NAMES.get(attribute.key.lower(), attribute.display_name)
+            return f'{self._drum_name} · {label}'
+        return attribute.display_name
+
+    def set_washer_drum(self, washer: 'HaierDevice', name: str) -> None:
+        self._washer = washer
+        self._drum_name = name
+        if remaining_time := remaining_time_attribute(self._attributes):
+            for attribute in self._attributes:
+                if attribute.key in remaining_time.ext['snapshot_keys']:
+                    attribute.options['entity_category'] = EntityCategory.DIAGNOSTIC
+            self._attributes.append(remaining_time)
 
     async def async_init(self):
         # 解析Attribute
