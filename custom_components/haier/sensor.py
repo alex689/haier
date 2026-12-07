@@ -19,8 +19,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         entry,
         async_add_entities,
         Platform.SENSOR,
-        lambda device, attribute: HaierSensor(device, attribute)
+        _create_sensor,
     )
+
+
+def _create_sensor(device: HaierDevice, attribute: HaierAttribute) -> 'HaierSensor':
+    if 'snapshot_keys' in attribute.ext:
+        return HaierWasherRemainingTime(device, attribute)
+    return HaierSensor(device, attribute)
 
 
 class HaierSensor(HaierAbstractEntity, SensorEntity):
@@ -36,9 +42,20 @@ class HaierSensor(HaierAbstractEntity, SensorEntity):
             self._attr_native_value = None
             return
 
-        self._attr_native_value = comparison_table[value] if value in comparison_table else value
+        self._attr_native_value = comparison_table.get(str(value), value)
 
 
+class HaierWasherRemainingTime(HaierSensor):
+    """Show a drum's reported time as one duration in minutes."""
 
+    def _update_value(self):
+        hours_key, minutes_key = self._snapshot_keys
+        try:
+            hours = int(str(self._attributes_data.get(hours_key)))
+            minutes = int(str(self._attributes_data.get(minutes_key)))
+        except ValueError:
+            self._attr_native_value = None
+            return
 
+        self._attr_native_value = hours * 60 + minutes if 0 <= hours < 255 and 0 <= minutes < 60 else None
 

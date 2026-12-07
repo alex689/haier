@@ -482,7 +482,7 @@ class OptionsFlowHandler(LoginFlowMixin, config_entries.OptionsFlow):
 
         devices = {}
         for item in self.hass.data[DOMAIN]['devices']:
-            devices[item.id] = item.name
+            devices[item.id] = item.filter_name
 
         return self.async_show_form(
             step_id="device",
@@ -509,7 +509,7 @@ class OptionsFlowHandler(LoginFlowMixin, config_entries.OptionsFlow):
 
         devices = {}
         for item in self.hass.data[DOMAIN]['devices']:
-            devices[item.id] = item.name
+            devices[item.id] = item.filter_name
 
         return self.async_show_form(
             step_id="entity_device_selector",

@@ -5,7 +5,7 @@ from datetime import timedelta
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
-from homeassistant.helpers.device_registry import DeviceEntry
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import DOMAIN, SUPPORTED_PLATFORMS, FILTER_TYPE_EXCLUDE, FILTER_TYPE_INCLUDE, TOKEN_BUFFER_INTERVAL
@@ -16,8 +16,10 @@ from .core.config import (
     EntityFilterConfig,
     PreferencesConfig,
 )
+from .core.device import HaierDevice
 from .core.device_gateway import HaierDeviceGateway
 from .core.migration import CONFIG_ENTRY_MIGRATOR
+from .core.washer import group_three_drum_washers
 from .services import async_setup_services, async_unload_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,7 +58,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
 
     devices = await client.get_devices()
     _LOGGER.info('共获取到{}个设备'.format(len(devices)))
+    group_three_drum_washers(devices)
     hass.data[DOMAIN]['devices'] = devices
+    _async_update_washer_registry(hass, entry, devices)
 
     await hass.config_entries.async_forward_entry_setups(entry, SUPPORTED_PLATFORMS)
 
@@ -72,6 +76,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     entry.async_on_unload(entry.add_update_listener(entry_update_listener))
 
     return True
+
+
+def _async_update_washer_registry(hass: HomeAssistant, entry: ConfigEntry, devices: list[HaierDevice]) -> None:
+    """Move existing drum entities to the washer while keeping their entity IDs."""
+    groups = {}
+    for drum in devices:
+        if drum.registry_device is not drum:
+            groups.setdefault(drum.registry_device, []).append(drum)
+    if not groups:
+        return
+
+    device_registry = dr.async_get(hass)
+    entity_registry = er.async_get(hass)
+    for washer, drums in groups.items():
+        if all(DeviceFilterConfig.is_skip(hass, entry, device.id) for device in (washer, *drums)):
+            continue
+
+        washer_entry = device_registry.async_get_or_create(config_entry_id=entry.entry_id, **washer.device_info)
+        for drum in drums:
+            identifiers = {(DOMAIN, drum.id.lower())}
+            old_device = device_registry.async_get_device(identifiers)
+            if old_device is None or old_device.id == washer_entry.id or entry.entry_id not in old_device.config_entries:
+                continue
+
+            prefix = f'{DOMAIN}.{drum.id.lower()}_'
+            old_entities = er.async_entries_for_device(entity_registry, old_device.id, include_disabled_entities=True)
+            for entity in old_entities:
+                if (entity.config_entry_id == entry.entry_id and entity.platform == DOMAIN
+                        and entity.unique_id.startswith(prefix)):
+                    entity_registry.async_update_entity(entity.entity_id, device_id=washer_entry.id)
+
+            remaining = er.async_entries_for_device(entity_registry, old_device.id, include_disabled_entities=True)
+            if not any(entity.config_entry_id == entry.entry_id for entity in remaining):
+                device_registry.async_update_device(old_device.id, remove_config_entry_id=entry.entry_id)
+
 
 async def _try_update_oauth_token(hass: HomeAssistant, entry: ConfigEntry, cfg: AccountConfig) -> bool:
     """
@@ -212,24 +251,26 @@ async def entry_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None
     _LOGGER.info('reload haier integration...')
     await hass.config_entries.async_reload(entry.entry_id)
 
-async def async_remove_config_entry_device(hass: HomeAssistant, config: ConfigEntry, device: DeviceEntry) -> bool:
-    device_id = list(device.identifiers)[0][1]
+async def async_remove_config_entry_device(hass: HomeAssistant, config: ConfigEntry, device: dr.DeviceEntry) -> bool:
+    device_id = next((identifier for domain, identifier in device.identifiers if domain == DOMAIN), None)
 
     _LOGGER.info('Device [{}] removing...'.format(device_id))
 
-    for device in hass.data[DOMAIN]['devices']:
-        if device.id.lower() == device_id:
-            target_device = device
+    devices = hass.data[DOMAIN]['devices']
+    for candidate in devices:
+        if candidate.id.lower() == device_id:
+            target_device = candidate
             break
     else:
         _LOGGER.error('Device [{}] not found'.format(device_id))
         return False
 
     cfg = DeviceFilterConfig(hass, config)
+    related_ids = [candidate.id for candidate in devices if candidate.registry_device is target_device.registry_device]
     if cfg.filter_type == FILTER_TYPE_EXCLUDE:
-        cfg.add_device(target_device.id)
+        cfg.set_target_devices(list(dict.fromkeys([*cfg.target_devices, *related_ids])))
     else:
-        cfg.remove_device(target_device.id)
+        cfg.set_target_devices([device_id for device_id in cfg.target_devices if device_id not in related_ids])
 
     cfg.save()
 

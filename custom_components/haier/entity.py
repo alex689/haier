@@ -1,7 +1,7 @@
 import logging
 from abc import ABC, abstractmethod
 
-from homeassistant.helpers.entity import DeviceInfo, Entity
+from homeassistant.helpers.entity import Entity
 from homeassistant.util import slugify
 
 from . import DOMAIN
@@ -25,15 +25,9 @@ class HaierAbstractEntity(Entity, ABC):
         self.entity_id = '{}.{}'.format(attribute.platform, slugify(self._attr_unique_id))
         self._attr_should_poll = False
 
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, device.id.lower())},
-            name=device.name,
-            manufacturer='海尔',
-            model=device.product_name,
-            serial_number=device.id,
-        )
+        self._attr_device_info = device.device_info
 
-        self._attr_name = attribute.display_name
+        self._attr_name = device.entity_name(attribute)
         for key, value in attribute.options.items():
             setattr(self, '_attr_' + key, value)
 
@@ -43,6 +37,8 @@ class HaierAbstractEntity(Entity, ABC):
         self._attr_available = False
         # 保存当前设备下所有attribute的数据
         self._attributes_data = {}
+        # 有些实体需要把同一个设备分批上报的字段拼起来。
+        self._snapshot_keys = attribute.ext.get('snapshot_keys', ())
 
     def _send_command(self, attributes):
         """
@@ -63,6 +59,7 @@ class HaierAbstractEntity(Entity, ABC):
         # 监听网关状态
         def gateway_disconnected_callback(event):
             self._attr_available = False
+            self._clear_snapshot()
             self.schedule_update_ha_state()
 
         self.async_on_remove(listen_event(self.hass, EVENT_GATEWAY_DISCONNECTED, gateway_disconnected_callback))
@@ -73,7 +70,11 @@ class HaierAbstractEntity(Entity, ABC):
                 return
 
             self._attr_available = True
-            self._attributes_data = event.data['attributes']
+            snapshot = event.data['attributes']
+            if self._snapshot_keys:
+                self._attributes_data.update({key: snapshot[key] for key in self._snapshot_keys if key in snapshot})
+            else:
+                self._attributes_data = snapshot
             try:
                 self._update_value()
             except KeyError as e:
@@ -99,6 +100,13 @@ class HaierAbstractEntity(Entity, ABC):
                 return
 
             self._attr_available = event.data['online']
+            if not self._attr_available:
+                self._clear_snapshot()
             self.schedule_update_ha_state()
 
         self.async_on_remove(listen_event(self.hass, EVENT_DEVICE_ONLINE_CHANGED, device_online_callback))
+
+    def _clear_snapshot(self) -> None:
+        if self._snapshot_keys:
+            self._attributes_data.clear()
+            self._update_value()
