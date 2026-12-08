@@ -19,7 +19,7 @@ from .core.config import (
 from .core.device import HaierDevice
 from .core.device_gateway import HaierDeviceGateway
 from .core.migration import CONFIG_ENTRY_MIGRATOR
-from .core.washer import group_three_drum_washers
+from .core.washer import WASHER_DRUM_IDS, group_three_drum_washers
 from .services import async_setup_services, async_unload_services
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,8 +58,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
 
     devices = await client.get_devices()
     _LOGGER.info('共获取到{}个设备'.format(len(devices)))
-    group_three_drum_washers(devices)
+    group_three_drum_washers(devices, entry.data.get(WASHER_DRUM_IDS, ()))
     hass.data[DOMAIN]['devices'] = devices
+    hass.data[DOMAIN]['entry_id'] = entry.entry_id
     _async_update_washer_registry(hass, entry, devices)
 
     await hass.config_entries.async_forward_entry_setups(entry, SUPPORTED_PLATFORMS)
@@ -89,23 +90,23 @@ def _async_update_washer_registry(hass: HomeAssistant, entry: ConfigEntry, devic
 
     device_registry = dr.async_get(hass)
     entity_registry = er.async_get(hass)
+    entries = er.async_entries_for_config_entry(entity_registry, entry.entry_id)
     for washer, drums in groups.items():
         if all(DeviceFilterConfig.is_skip(hass, entry, device.id) for device in (washer, *drums)):
             continue
 
         washer_entry = device_registry.async_get_or_create(config_entry_id=entry.entry_id, **washer.device_info)
+        prefixes = tuple(f'{DOMAIN}.{device.id.lower()}_' for device in (washer, *drums))
+        for entity in entries:
+            if (entity.platform == DOMAIN and entity.device_id != washer_entry.id
+                    and entity.unique_id.startswith(prefixes)):
+                entity_registry.async_update_entity(entity.entity_id, device_id=washer_entry.id)
+
         for drum in drums:
             identifiers = {(DOMAIN, drum.id.lower())}
             old_device = device_registry.async_get_device(identifiers)
             if old_device is None or old_device.id == washer_entry.id or entry.entry_id not in old_device.config_entries:
                 continue
-
-            prefix = f'{DOMAIN}.{drum.id.lower()}_'
-            old_entities = er.async_entries_for_device(entity_registry, old_device.id, include_disabled_entities=True)
-            for entity in old_entities:
-                if (entity.config_entry_id == entry.entry_id and entity.platform == DOMAIN
-                        and entity.unique_id.startswith(prefix)):
-                    entity_registry.async_update_entity(entity.entity_id, device_id=washer_entry.id)
 
             remaining = er.async_entries_for_device(entity_registry, old_device.id, include_disabled_entities=True)
             if not any(entity.config_entry_id == entry.entry_id for entity in remaining):

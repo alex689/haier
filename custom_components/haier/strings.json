@@ -43,10 +43,12 @@
     },
     "options": {
         "error": {
-            "auth_error": "Authentication failed: {reason}"
+            "auth_error": "Authentication failed: {reason}",
+            "washer_distinct_devices": "Select a different device for each of the three drums."
         },
         "abort": {
-            "reauth_started": "Re-authentication started. Close this dialog and finish the authorization in the Haier integration card."
+            "reauth_started": "Re-authentication started. Close this dialog and finish the authorization in the Haier integration card.",
+            "washer_devices_unavailable": "The Haier account must list all three drum devices. Reload the integration and reopen these settings."
         },
         "step": {
             "init": {
@@ -54,7 +56,25 @@
                     "account": "Update account",
                     "device": "Device Filter",
                     "entity_device_selector": "Entity Filter",
+                    "washer": "Three-drum washer",
                     "preferences": "Preferences"
+                }
+            },
+            "washer": {
+                "title": "Three-drum washer",
+                "description": "Assign the three drums when automatic detection leaves them as separate devices.",
+                "menu_options": {
+                    "washer_manual": "Assign drums",
+                    "washer_auto": "Restore automatic detection"
+                }
+            },
+            "washer_manual": {
+                "title": "Assign drums",
+                "description": "Choose the three devices that belong to one washer. The last six characters in each option are from its serial number.",
+                "data": {
+                    "lower_drum": "Lower drum (main device)",
+                    "small_drum_1": "Small drum 1",
+                    "small_drum_2": "Small drum 2"
                 }
             },
             "account": {

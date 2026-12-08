@@ -8,7 +8,7 @@ from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntry, ConfigFlowResult
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow
-from homeassistant.helpers import config_entry_oauth2_flow
+from homeassistant.helpers import config_entry_oauth2_flow, selector
 from homeassistant.helpers.config_entry_oauth2_flow import (
     async_register_implementation,
 )
@@ -30,6 +30,7 @@ from .core.config import (
     EntityFilterConfig,
     PreferencesConfig,
 )
+from .core.washer import WASHER_DRUM_FIELDS, WASHER_DRUM_IDS, is_washer
 from .haier import (
     async_get_account_info,
     generate_ag_client_id,
@@ -368,8 +369,57 @@ class OptionsFlowHandler(LoginFlowMixin, config_entries.OptionsFlow):
         """
         return self.async_show_menu(
             step_id="init",
-            menu_options=['account', 'device', 'entity_device_selector', 'preferences']
+            menu_options=['account', 'device', 'entity_device_selector', 'washer', 'preferences']
         )
+
+    async def async_step_washer(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id='washer', menu_options=['washer_manual', 'washer_auto'])
+
+    async def async_step_washer_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        runtime = self.hass.data.get(DOMAIN, {})
+        if runtime.get('entry_id') != self.config_entry.entry_id:
+            return self.async_abort(reason='washer_devices_unavailable')
+
+        devices = runtime['devices']
+        if len(devices) < 3:
+            return self.async_abort(reason='washer_devices_unavailable')
+
+        # Put washing machines first. Allow manual selection when a cloud record lacks a device type.
+        choices = [
+            selector.SelectOptionDict(
+                value=device.id,
+                label=' · '.join(str(part) for part in (device.name, device.product_name, device.id[-6:]) if part),
+            )
+            for device in sorted(devices, key=lambda device: not is_washer(device))
+        ]
+        device_ids = {option['value'] for option in choices}
+        errors = {}
+        if user_input is not None:
+            drum_ids = [user_input[field] for field in WASHER_DRUM_FIELDS]
+            if len(set(drum_ids)) == 3 and set(drum_ids) <= device_ids:
+                self.hass.config_entries.async_update_entry(
+                    self.config_entry, data={**self.config_entry.data, WASHER_DRUM_IDS: drum_ids}
+                )
+                return self.async_create_entry(title='', data={})
+            errors['base'] = 'washer_distinct_devices'
+
+        selected = user_input or dict(zip(WASHER_DRUM_FIELDS, self.config_entry.data.get(WASHER_DRUM_IDS, ())))
+        device_selector = selector.SelectSelector(selector.SelectSelectorConfig(
+            options=choices, mode=selector.SelectSelectorMode.DROPDOWN,
+        ))
+        return self.async_show_form(
+            step_id='washer_manual',
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema({vol.Required(field): device_selector for field in WASHER_DRUM_FIELDS}), selected,
+            ),
+            errors=errors,
+        )
+
+    async def async_step_washer_auto(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        data = dict(self.config_entry.data)
+        data.pop(WASHER_DRUM_IDS, None)
+        self.hass.config_entries.async_update_entry(self.config_entry, data=data)
+        return self.async_create_entry(title='', data={})
 
     async def async_step_account( self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """选择账户登录方式。"""
