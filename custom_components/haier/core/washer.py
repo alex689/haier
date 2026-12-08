@@ -18,6 +18,7 @@ _LOGGER = logging.getLogger(__name__)
 
 MODEL = 'XQGL125-MBLDE697WU1'
 RELATED_MODEL = 'XQGL125-MHBLDE697WU1'
+SHOE_WASHER_BUNDLE_MODEL = f'{MODEL}（洗鞋子件）'
 DRUM_NAMES = ('下筒', '小筒 1', '小筒 2')
 WASHER_DRUM_IDS = 'washer_drum_ids'
 WASHER_DRUM_FIELDS = ('lower_drum', 'small_drum_1', 'small_drum_2')
@@ -53,6 +54,13 @@ def is_washer(device: 'HaierDevice') -> bool:
 
 def _drum_profile(device: 'HaierDevice') -> tuple[str, int] | None:
     model = str(device.product_name or '').strip().upper()
+    # The washer sold with a shoe washer has its own cloud names for all three drums.
+    if model.replace('(', '（').replace(')', '）') == SHOE_WASHER_BUNDLE_MODEL:
+        return SHOE_WASHER_BUNDLE_MODEL, 0
+    for drum in (1, 2):
+        if model == f'HLG125-BLDE697/TB796U1_{drum}':
+            return SHOE_WASHER_BUNDLE_MODEL, drum
+
     for main_model in (MODEL, RELATED_MODEL):
         if model == main_model:
             return main_model, 0
@@ -121,24 +129,29 @@ def group_three_drum_washers(devices: list['HaierDevice'], manual_drum_ids: Sequ
             continue
 
         child_ids = washer.sub_device_ids
-        if child_ids:
-            drums = [
-                device for device, profile in candidates.items()
-                if profile[0] == model and profile[1] != 0 and device.id.lower() in child_ids
-            ]
-        else:
+        linked_drums = [
+            device for device, profile in candidates.items()
+            if profile[0] == model and profile[1] != 0 and device.id.lower() in child_ids
+        ]
+        drums = linked_drums
+        if sorted(candidates[device][1] for device in drums) != [1, 2]:
             family = wifi_families[washer]
+            # The bundle has unique model names for the three slots, even across Wi-Fi variants.
+            match_wifi = model != SHOE_WASHER_BUNDLE_MODEL
             peers = [
                 device for device, profile in candidates.items()
                 if profile[0] == model and (
-                    not family or not wifi_families[device] or wifi_families[device] == family
+                    not match_wifi or not family or not wifi_families[device] or wifi_families[device] == family
                 )
             ]
             drums = [device for device in peers if candidates[device][1] != 0]
             # An incomplete or contradictory response can also describe multiple appliances.
-            if sum(candidates[device][1] == 0 for device in peers) != 1 or len({
+            distinct_families = {
                 wifi_families[device] for device in (washer, *drums) if wifi_families[device]
-            }) > 1:
+            }
+            if (sum(candidates[device][1] == 0 for device in peers) != 1
+                    or (match_wifi and len(distinct_families) > 1)
+                    or not set(linked_drums).issubset(drums)):
                 drums = []
 
         if sorted(candidates[device][1] for device in drums) == [1, 2]:
