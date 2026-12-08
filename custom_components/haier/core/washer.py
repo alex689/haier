@@ -24,6 +24,12 @@ WASHER_DRUM_IDS = 'washer_drum_ids'
 WASHER_DRUM_FIELDS = ('lower_drum', 'small_drum_1', 'small_drum_2')
 REMAINING_TIME = 'washer_remaining_time'
 
+APP_DRUM_KEYS = {
+    'autodetergentstatus', 'childlockstatus', 'cyclephase', 'doorlockstatus', 'doorstatus',
+    'message', 'onoffstatus', 'remainingdetergentstatus', 'remainingrinsetimes', 'remotectrvalid',
+    'rinsetimes', 'spinspeed', 'startpause', 'washtemp',
+}
+
 WASHER_ATTRIBUTE_NAMES = {
     'cyclephase': '洗涤阶段',
     'laundrycycle': '洗涤程序',
@@ -39,6 +45,37 @@ WASHER_ATTRIBUTE_NAMES = {
     'washprogread': '当前程序',
     'washtemp': '洗涤温度',
 }
+
+
+def has_washer_app_profile(washer: 'HaierDevice') -> bool:
+    """Apply the wash-only profile to the confirmed models, including the shoe-washer bundle."""
+    return _drum_profile(washer) in ((MODEL, 0), (SHOE_WASHER_BUNDLE_MODEL, 0))
+
+
+def washer_app_attributes(attributes: list[HaierAttribute], drum_name: str) -> list[HaierAttribute]:
+    """Keep reported controls and states for the wash-only model's app features."""
+    by_key = {attr.key.lower(): attr for attr in attributes}
+    keys = APP_DRUM_KEYS | (
+        {'autosoftenerstatus', 'remainingsoftenerstatus'} if drum_name == DRUM_NAMES[0]
+        else {'knockingwashingenabled', 'uvsterilizationstatus'}
+    )
+
+    # Prefer the writable entity when the cloud also publishes its read-only mirror.
+    for alternatives in (
+        ('runningmode', 'runningmode_sel', 'laundrycyclestatus'),
+        ('laundrycycle', 'washprog', 'washprog_sel', 'washprogread'),
+    ):
+        present = [key for key in alternatives if key in by_key]
+        if present:
+            selected = next((key for key in present if by_key[key].platform == Platform.SELECT), present[0])
+            keys.add(selected)
+
+    for duration_key in ('remainingtime', REMAINING_TIME, 'remainingtimemm', 'remainingtimehh'):
+        if duration_key in by_key:
+            keys.add(duration_key)
+            break
+
+    return [attr for attr in attributes if attr.key.lower() in keys]
 
 
 def is_washer(device: 'HaierDevice') -> bool:

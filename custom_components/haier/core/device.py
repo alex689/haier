@@ -6,7 +6,7 @@ from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 
 from ..const import DOMAIN
 from .attribute import HaierAttribute, V1SpecAttributeParser
-from .washer import WASHER_ATTRIBUTE_NAMES, remaining_time_attribute
+from .washer import WASHER_ATTRIBUTE_NAMES, has_washer_app_profile, remaining_time_attribute, washer_app_attributes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -21,6 +21,7 @@ class HaierDevice:
         self._attributes = []
         self._washer: HaierDevice | None = None
         self._drum_name: str | None = None
+        self.app_entities: set[tuple[str, str]] | None = None
 
     @property
     def id(self):
@@ -81,6 +82,8 @@ class HaierDevice:
     def entity_name(self, attribute: HaierAttribute) -> str:
         if self._drum_name:
             label = WASHER_ATTRIBUTE_NAMES.get(attribute.key.lower(), attribute.display_name)
+            if attribute.key.lower() in ('runningmode', 'runningmode_sel') and attribute.platform == Platform.SELECT:
+                label = '启动／暂停'
             return f'{self._drum_name} · {label}'
         return attribute.display_name
 
@@ -92,6 +95,9 @@ class HaierDevice:
                 if attribute.key in remaining_time.ext['snapshot_keys']:
                     attribute.options['entity_category'] = EntityCategory.DIAGNOSTIC
             self._attributes.append(remaining_time)
+        if self._attributes and has_washer_app_profile(washer):
+            self._attributes = washer_app_attributes(self._attributes, name)
+            self.app_entities = {(attribute.platform, attribute.key.lower()) for attribute in self._attributes}
 
     async def async_init(self):
         # 解析Attribute
