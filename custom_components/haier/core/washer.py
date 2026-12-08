@@ -1,6 +1,8 @@
 """Presentation of the Leader XQGL125-MBLDE697WU1 as one appliance."""
 
-from collections import Counter, defaultdict
+import logging
+from collections import Counter
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from homeassistant.components.sensor import SensorDeviceClass
@@ -12,9 +14,13 @@ if TYPE_CHECKING:
     from .device import HaierDevice
 
 
+_LOGGER = logging.getLogger(__name__)
+
 MODEL = 'XQGL125-MBLDE697WU1'
-LOWER_DRUM = '下筒'
-SMALL_DRUMS = ('小筒 1', '小筒 2')
+RELATED_MODEL = 'XQGL125-MHBLDE697WU1'
+DRUM_NAMES = ('下筒', '小筒 1', '小筒 2')
+WASHER_DRUM_IDS = 'washer_drum_ids'
+WASHER_DRUM_FIELDS = ('lower_drum', 'small_drum_1', 'small_drum_2')
 REMAINING_TIME = 'washer_remaining_time'
 
 WASHER_ATTRIBUTE_NAMES = {
@@ -34,58 +40,122 @@ WASHER_ATTRIBUTE_NAMES = {
 }
 
 
-def _drum_name(device: 'HaierDevice') -> str | None:
-    model = (device.product_name or '').strip().upper()
-    if model == MODEL:
-        return LOWER_DRUM
+def is_washer(device: 'HaierDevice') -> bool:
+    """Identify washing machines to list first in the manual setup."""
+    model = str(device.product_name or '').strip().upper()
+    return (
+        str(device.type or '').startswith('05')
+        or model.startswith(('XQG', 'XQB', 'XQS'))
+        or '洗衣' in str(device.name or '')
+        or any(attr.key.lower() in {'laundrycycle', 'washprog', 'washprogread'} for attr in device.attributes)
+    )
+
+
+def _drum_profile(device: 'HaierDevice') -> tuple[str, int] | None:
+    model = str(device.product_name or '').strip().upper()
+    for main_model in (MODEL, RELATED_MODEL):
+        if model == main_model:
+            return main_model, 0
+        for drum in (1, 2):
+            if model == f'{main_model}_{drum}':
+                return main_model, drum
+
+    product_code = str(device.product_code or '').strip().upper()
+    # The published cloud records for both models include these exact code/type pairs.
+    for profile, code, device_type in (
+        ((MODEL, 0), 'CEAES0000', '050011NC'),
+        ((MODEL, 1), 'STC1V7010', '050011OC'),
+        ((MODEL, 2), 'STC1V7020', '050011OB'),
+        ((RELATED_MODEL, 0), 'CEAES6000', '050011TL'),
+        ((RELATED_MODEL, 1), 'STD1V70N0', '050011TM'),
+        ((RELATED_MODEL, 2), 'STD1V70P0', '050011TN'),
+    ):
+        if product_code == code and device.type == device_type:
+            return profile
 
     # banto6/haier#268 lists the small drums under a different cloud model.
-    product_code = (device.product_code or '').strip().upper()
-    for index, drum in enumerate(SMALL_DRUMS, 1):
-        if model == f'{MODEL}_{index}' or (
-            model == f'XQGL120-BLDV696SU1_{index}' and product_code == f'STC1V70{index}0'
+    for drum, device_type in ((1, '050011OC'), (2, '050011OB')):
+        if model == f'XQGL120-BLDV696SU1_{drum}' and (
+            product_code == f'STC1V70{drum}0' or (not product_code and device.type == device_type)
         ):
-            return drum
+            return MODEL, drum
     return None
 
 
 def _wifi_model_family(device: 'HaierDevice') -> str | None:
-    wifi_type = device.wifi_type
-    if isinstance(wifi_type, str) and len(wifi_type) == 64:
-        # The first 32 characters identify the model family shared by the three drums.
-        return wifi_type[:32].lower()
+    if isinstance(device.wifi_type, str):
+        wifi_type = device.wifi_type.strip().lower()
+        if len(wifi_type) >= 32 and all(char in '0123456789abcdef' for char in wifi_type):
+            # The model family prefix is shared by the three reported drums.
+            return wifi_type[:32]
     return None
 
 
-def group_three_drum_washers(devices: list['HaierDevice']) -> None:
-    """Link complete groups, preferring an explicit list of child device IDs."""
-    candidates = {device: drum for device in devices if (drum := _drum_name(device))}
-    families = defaultdict(list)
-    for device in candidates:
-        if family := _wifi_model_family(device):
-            families[family].append(device)
+def group_three_drum_washers(devices: list['HaierDevice'], manual_drum_ids: Sequence[str] = ()) -> None:
+    """Use configured drum IDs, explicit cloud relationships or a unique matching trio."""
+    assigned_ids = set()
+    if manual_drum_ids:
+        if len(manual_drum_ids) != 3 or len(set(manual_drum_ids)) != 3:
+            _LOGGER.warning('手动设置的三筒洗衣机需要三个不同的设备')
+        else:
+            by_id = {device.id: device for device in devices}
+            assigned_ids = set(manual_drum_ids)
+            if washer := by_id.get(manual_drum_ids[0]):
+                for device_id, name in zip(manual_drum_ids, DRUM_NAMES):
+                    if drum := by_id.get(device_id):
+                        drum.set_washer_drum(washer, name)
+            if assigned_ids - by_id.keys():
+                _LOGGER.warning('手动设置的三个筒尚未全部出现在海尔设备列表中')
+            else:
+                _LOGGER.info('已按手动设置合并洗衣机的三个筒')
+
+    candidates = {
+        device: profile for device in devices
+        if device.id not in assigned_ids and (profile := _drum_profile(device))
+    }
+    wifi_families = {device: _wifi_model_family(device) for device in candidates}
 
     groups = []
-    for parent, drum in candidates.items():
-        if drum != LOWER_DRUM:
+    for washer, (model, role) in candidates.items():
+        if role != 0:
             continue
 
-        if child_ids := parent.sub_device_ids:
-            peers = [device for device in candidates if device.id.lower() in child_ids]
+        child_ids = washer.sub_device_ids
+        if child_ids:
+            drums = [
+                device for device, profile in candidates.items()
+                if profile[0] == model and profile[1] != 0 and device.id.lower() in child_ids
+            ]
         else:
-            peers = families.get(_wifi_model_family(parent), [])
-            if sum(candidates[device] == LOWER_DRUM for device in peers) != 1:
-                continue
+            family = wifi_families[washer]
+            peers = [
+                device for device, profile in candidates.items()
+                if profile[0] == model and (
+                    not family or not wifi_families[device] or wifi_families[device] == family
+                )
+            ]
+            drums = [device for device in peers if candidates[device][1] != 0]
+            # An incomplete or contradictory response can also describe multiple appliances.
+            if sum(candidates[device][1] == 0 for device in peers) != 1 or len({
+                wifi_families[device] for device in (washer, *drums) if wifi_families[device]
+            }) > 1:
+                drums = []
 
-        small_drums = [device for device in peers if candidates[device] in SMALL_DRUMS]
-        if sorted(candidates[device] for device in small_drums) == list(SMALL_DRUMS):
-            groups.append((parent, *small_drums))
+        if sorted(candidates[device][1] for device in drums) == [1, 2]:
+            groups.append((washer, *sorted(drums, key=lambda device: candidates[device][1])))
 
     uses = Counter(device for group in groups for device in group)
+    grouped_washers = set()
     for group in groups:
         if all(uses[device] == 1 for device in group):
-            for device in group:
-                device.set_washer_drum(group[0], candidates[device])
+            grouped_washers.add(group[0])
+            for drum, name in zip(group, DRUM_NAMES):
+                drum.set_washer_drum(group[0], name)
+            _LOGGER.info('已自动合并三筒洗衣机 %s 的三个筒', group[0].product_name)
+
+    for device, (_, role) in candidates.items():
+        if role == 0 and device not in grouped_washers:
+            _LOGGER.warning('未能自动识别 %s 的两个小筒。请在 Haier 集成设置中选择「三筒洗衣机」', device.product_name)
 
 
 def remaining_time_attribute(attributes: list[HaierAttribute]) -> HaierAttribute | None:
