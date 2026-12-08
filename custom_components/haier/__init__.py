@@ -96,11 +96,28 @@ def _async_update_washer_registry(hass: HomeAssistant, entry: ConfigEntry, devic
             continue
 
         washer_entry = device_registry.async_get_or_create(config_entry_id=entry.entry_id, **washer.device_info)
-        prefixes = tuple(f'{DOMAIN}.{device.id.lower()}_' for device in (washer, *drums))
         for entity in entries:
-            if (entity.platform == DOMAIN and entity.device_id != washer_entry.id
-                    and entity.unique_id.startswith(prefixes)):
-                entity_registry.async_update_entity(entity.entity_id, device_id=washer_entry.id)
+            if entity.platform != DOMAIN:
+                continue
+            for device in (washer, *drums):
+                prefix = f'{DOMAIN}.{device.id.lower()}_'
+                if not entity.unique_id.startswith(prefix):
+                    continue
+
+                allowed = device.app_entities
+                attribute = (entity.domain, entity.unique_id.removeprefix(prefix))
+                if allowed is not None and attribute not in allowed:
+                    # Retain registry settings while removing the retired entity from the device.
+                    if entity.device_id is not None or not entity.disabled:
+                        disabled_by = entity.disabled_by or er.RegistryEntryDisabler.INTEGRATION
+                        entity_registry.async_update_entity(entity.entity_id, device_id=None, disabled_by=disabled_by)
+                elif entity.device_id != washer_entry.id:
+                    if entity.device_id is None and entity.disabled_by == er.RegistryEntryDisabler.INTEGRATION:
+                        if allowed is not None:
+                            entity_registry.async_update_entity(entity.entity_id, device_id=washer_entry.id, disabled_by=None)
+                    else:
+                        entity_registry.async_update_entity(entity.entity_id, device_id=washer_entry.id)
+                break
 
         for drum in drums:
             identifiers = {(DOMAIN, drum.id.lower())}
