@@ -43,10 +43,12 @@
     },
     "options": {
         "error": {
-            "auth_error": "认证失败：{reason}"
+            "auth_error": "认证失败：{reason}",
+            "washer_distinct_devices": "请为三个筒分别选择不同的设备。"
         },
         "abort": {
-            "reauth_started": "已开始重新认证，请关闭本对话框，在 Haier 集成卡片上完成授权。"
+            "reauth_started": "已开始重新认证，请关闭本对话框，在 Haier 集成卡片上完成授权。",
+            "washer_devices_unavailable": "海尔账号需要列出三个筒的设备。请重新加载集成后再打开此设置。"
         },
         "step": {
             "init": {
@@ -54,7 +56,25 @@
                     "account": "更新账户",
                     "device": "设备筛选",
                     "entity_device_selector": "实体筛选",
+                    "washer": "三筒洗衣机",
                     "preferences": "偏好设置"
+                }
+            },
+            "washer": {
+                "title": "三筒洗衣机",
+                "description": "如果自动识别后仍显示三台设备，可以在这里指定各筒。",
+                "menu_options": {
+                    "washer_manual": "手动指定筒位",
+                    "washer_auto": "恢复自动识别"
+                }
+            },
+            "washer_manual": {
+                "title": "手动指定筒位",
+                "description": "请选择同一台洗衣机对应的三个设备。每个选项末尾是该设备序列号的后六位。",
+                "data": {
+                    "lower_drum": "下筒（主设备）",
+                    "small_drum_1": "小筒 1",
+                    "small_drum_2": "小筒 2"
                 }
             },
             "account": {
